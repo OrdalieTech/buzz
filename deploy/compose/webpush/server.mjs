@@ -45,6 +45,17 @@ export function createGateway({
   send = (subscription, payload, options) =>
     webpush.sendNotification(subscription, payload, options),
   isOnline = async () => false,
+  // Native Buzz apps get their grants from Block's gateway, which takes the
+  // relay's signature as it is: it checks the signed path, not the host.
+  forward = async (body, authorization) => {
+    const response = await fetch("https://push.buzz.xyz/v1/deliveries/apns", {
+      method: "POST",
+      body,
+      headers: { authorization, "content-type": "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    return [response.status, await response.json().catch(() => ({}))];
+  },
   now = () => Math.floor(Date.now() / 1000),
 }) {
   let grants = {};
@@ -231,6 +242,9 @@ export function createGateway({
     if (pathname === "/v1/deliveries/apns") {
       if (authenticate(auth, deliveryUrl, body) !== relayPubkey)
         return [401, { error: "unauthorized" }];
+      // Our grants end in their lease generation; any other grant is Block's.
+      if (typeof json.endpoint_grant === "string" && !/\.\d+$/.test(json.endpoint_grant))
+        return forward(body, auth).catch(() => [503, { status: "retry", retry_after_seconds: 30 }]);
       // The relay may retry a request; answer it the same way once. A retry
       // answer is not final, so the next attempt is decided afresh.
       const cached = deliveries.get(json.request_id);

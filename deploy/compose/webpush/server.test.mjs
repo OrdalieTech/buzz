@@ -36,10 +36,11 @@ function auth(key, url, body) {
   return `Nostr ${Buffer.from(JSON.stringify(event)).toString("base64")}`;
 }
 
-async function start(send, isOnline) {
+async function start(send, isOnline, forward) {
   const sent = [];
   const gateway = createGateway({
     isOnline,
+    forward,
     relayPubkey: getPublicKey(relayKey),
     deliveryUrl: DELIVERY_URL,
     publicOrigin: ORIGIN,
@@ -136,6 +137,22 @@ test("only the relay key may deliver, and a retried request is sent once", async
   await gw.deliver(endpoint_grant, id);
   await gw.deliver(endpoint_grant, id);
   assert.equal(gw.sent.length, 1);
+  gw.close();
+});
+
+test("a grant from Block's gateway goes there with the relay's signature", async () => {
+  const forwarded = [];
+  const gw = await start(undefined, undefined, async (body, authorization) => {
+    forwarded.push([JSON.parse(body), authorization]);
+    return [404, { error: "not_authorized" }];
+  });
+  assert.equal((await gw.deliver("k1.AbC_-x", undefined, userKey))[0], 401);
+  assert.deepEqual(await gw.deliver("k1.AbC_-x"), [404, { error: "not_authorized" }]);
+  assert.equal(forwarded.length, 1);
+  assert.equal(forwarded[0][0].endpoint_grant, "k1.AbC_-x");
+  assert.match(forwarded[0][1], /^Nostr /);
+  assert.equal((await gw.deliver("gone.7"))[0], 410);
+  assert.equal(forwarded.length, 1);
   gw.close();
 });
 
