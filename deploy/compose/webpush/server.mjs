@@ -45,10 +45,12 @@ export function createGateway({
   send = (subscription, payload, options) =>
     webpush.sendNotification(subscription, payload, options),
   isOnline = async () => false,
-  // Native Buzz apps get their grants from Block's gateway, which takes the
-  // relay's signature as it is: it checks the signed path, not the host.
-  forward = async (body, authorization) => {
-    const response = await fetch("https://push.buzz.xyz/v1/deliveries/apns", {
+  // Native Buzz apps get their grants from a buzz-push-gateway, which takes
+  // the relay's signature as it is: it checks the signed path, not the host.
+  // A grant starts with its gateway's key id; the App Store app's are Block's.
+  nativeGateways = new Map(),
+  forward = async (url, body, authorization) => {
+    const response = await fetch(url, {
       method: "POST",
       body,
       headers: { authorization, "content-type": "application/json" },
@@ -242,9 +244,14 @@ export function createGateway({
     if (pathname === "/v1/deliveries/apns") {
       if (authenticate(auth, deliveryUrl, body) !== relayPubkey)
         return [401, { error: "unauthorized" }];
-      // Our grants end in their lease generation; any other grant is Block's.
-      if (typeof json.endpoint_grant === "string" && !/\.\d+$/.test(json.endpoint_grant))
-        return forward(body, auth).catch(() => [503, { status: "retry", retry_after_seconds: 30 }]);
+      // Our grants end in their lease generation; any other is a native app's.
+      const grant = json.endpoint_grant;
+      if (typeof grant === "string" && !/\.\d+$/.test(grant))
+        return forward(
+          nativeGateways.get(grant.split(".")[0]) ?? "https://push.buzz.xyz/v1/deliveries/apns",
+          body,
+          auth,
+        ).catch(() => [503, { status: "retry", retry_after_seconds: 30 }]);
       // The relay may retry a request; answer it the same way once. A retry
       // answer is not final, so the next attempt is decided afresh.
       const cached = deliveries.get(json.request_id);
@@ -331,6 +338,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     allowedHosts: process.env.WEBPUSH_ALLOWED_HOSTS
       ? process.env.WEBPUSH_ALLOWED_HOSTS.split(",")
       : PUSH_HOSTS,
+    // "keyid=url,...", e.g. ordg1=http://push-gateway:8080/v1/deliveries/apns
+    nativeGateways: new Map(
+      (process.env.WEBPUSH_NATIVE_GATEWAYS || "")
+        .split(",")
+        .filter(Boolean)
+        .map((entry) => entry.split("=")),
+    ),
     isOnline: process.env.REDIS_URL
       ? redisPresence(process.env.REDIS_URL)
       : undefined,

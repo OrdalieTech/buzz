@@ -41,6 +41,7 @@ async function start(send, isOnline, forward) {
   const gateway = createGateway({
     isOnline,
     forward,
+    nativeGateways: new Map([["own1", "http://push-gateway:8080/v1/deliveries/apns"]]),
     relayPubkey: getPublicKey(relayKey),
     deliveryUrl: DELIVERY_URL,
     publicOrigin: ORIGIN,
@@ -142,8 +143,8 @@ test("only the relay key may deliver, and a retried request is sent once", async
 
 test("a grant from Block's gateway goes there with the relay's signature", async () => {
   const forwarded = [];
-  const gw = await start(undefined, undefined, async (body, authorization) => {
-    forwarded.push([JSON.parse(body), authorization]);
+  const gw = await start(undefined, undefined, async (url, body, authorization) => {
+    forwarded.push([JSON.parse(body), authorization, url]);
     return [404, { error: "not_authorized" }];
   });
   assert.equal((await gw.deliver("k1.AbC_-x", undefined, userKey))[0], 401);
@@ -151,8 +152,11 @@ test("a grant from Block's gateway goes there with the relay's signature", async
   assert.equal(forwarded.length, 1);
   assert.equal(forwarded[0][0].endpoint_grant, "k1.AbC_-x");
   assert.match(forwarded[0][1], /^Nostr /);
+  assert.equal(forwarded[0][2], "https://push.buzz.xyz/v1/deliveries/apns");
+  await gw.deliver("own1.AbC_-x");
+  assert.equal(forwarded[1][2], "http://push-gateway:8080/v1/deliveries/apns");
   assert.equal((await gw.deliver("gone.7"))[0], 410);
-  assert.equal(forwarded.length, 1);
+  assert.equal(forwarded.length, 2);
   gw.close();
 });
 
